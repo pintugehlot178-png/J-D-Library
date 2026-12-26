@@ -11,6 +11,7 @@ let currentReportData = [];
 let currentReportType = 'accession-register';
 let currentLabelViewMode = 'grid';
 let specialtiesPopulated = false;
+let journalTemplates = [];
 
 // On Document Ready
 document.addEventListener('DOMContentLoaded', () => {
@@ -1274,10 +1275,94 @@ function setupEventListeners() {
     document.getElementById('journal-id').value = '';
     document.getElementById('journal-modal-title').innerText = 'New Journal Subscription';
     document.getElementById('form-journal').reset();
+    document.getElementById('journal-autofill-hint').classList.add('hidden');
+    toggleAddJournalTemplatePanel(false);
+    loadJournalTemplates();
     document.getElementById('modal-journal').classList.remove('hidden');
   });
   document.getElementById('btn-close-journal').addEventListener('click', () => {
+    toggleAddJournalTemplatePanel(false);
     document.getElementById('modal-journal').classList.add('hidden');
+  });
+
+  // Saved journal dropdown auto-fill
+  document.getElementById('journal-template-select').addEventListener('change', (e) => {
+    const val = e.target.value;
+    if (val === '__add_new__') {
+      toggleAddJournalTemplatePanel(true);
+      return;
+    }
+    toggleAddJournalTemplatePanel(false, false);
+    if (!val) {
+      document.getElementById('journal-autofill-hint').classList.add('hidden');
+      return;
+    }
+    const tpl = journalTemplates.find(t => String(t.id) === String(val));
+    if (tpl) {
+      applyJournalTemplate(tpl, true);
+    }
+  });
+
+  // Toggle inline "Add New Journal to List" panel
+  document.getElementById('btn-toggle-add-journal-tpl').addEventListener('click', () => {
+    const panel = document.getElementById('add-journal-tpl-panel');
+    const isHidden = panel.classList.contains('hidden');
+    toggleAddJournalTemplatePanel(isHidden);
+  });
+
+  document.getElementById('btn-cancel-add-journal-tpl').addEventListener('click', () => {
+    toggleAddJournalTemplatePanel(false);
+  });
+
+  // Save new master journal template and auto-fill subscription form
+  document.getElementById('btn-save-journal-tpl').addEventListener('click', async () => {
+    const errBox = document.getElementById('add-journal-tpl-error');
+    const name = document.getElementById('new-tpl-name').value.trim();
+    const issn = document.getElementById('new-tpl-issn').value.trim();
+    const publisher = document.getElementById('new-tpl-publisher').value.trim();
+    const default_frequency = document.getElementById('new-tpl-frequency').value;
+    const default_rack_no = document.getElementById('new-tpl-rack').value.trim();
+    const default_shelf_no = document.getElementById('new-tpl-shelf').value.trim();
+
+    if (!name || !issn || !publisher) {
+      errBox.textContent = 'Please enter Journal Name, ISSN Code, and Publisher.';
+      errBox.classList.remove('hidden');
+      return;
+    }
+
+    errBox.classList.add('hidden');
+    const saveBtn = document.getElementById('btn-save-journal-tpl');
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving...';
+
+    try {
+      const res = await fetch('/api/journal-templates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, issn, publisher, default_frequency, default_rack_no, default_shelf_no })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toggleAddJournalTemplatePanel(false, false);
+        await loadJournalTemplates(data.id);
+        applyJournalTemplate(data, true);
+        showNotification(`"${data.name}" added to the journal dropdown and auto-filled.`, 'success');
+      } else if (res.status === 409 && data.template) {
+        errBox.textContent = data.error;
+        errBox.classList.remove('hidden');
+        await loadJournalTemplates(data.template.id);
+        applyJournalTemplate(data.template, false);
+      } else {
+        errBox.textContent = data.error || 'Failed to add journal.';
+        errBox.classList.remove('hidden');
+      }
+    } catch (err) {
+      errBox.textContent = 'Error saving journal: ' + err.message;
+      errBox.classList.remove('hidden');
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Save to List & Auto-Fill';
+    }
   });
 
   // Journal form submit
@@ -1318,8 +1403,11 @@ function setupEventListeners() {
       if (res.ok) {
         showNotification(message, 'success');
         document.getElementById('form-journal').reset();
+        document.getElementById('journal-autofill-hint').classList.add('hidden');
+        toggleAddJournalTemplatePanel(false);
         document.getElementById('modal-journal').classList.add('hidden');
         loadJournals();
+        loadJournalTemplates();
       } else {
         showNotification(data.error || 'Operation failed', 'error');
       }
@@ -2290,7 +2378,127 @@ async function loadJournals() {
   }
 }
 
-function openJournalEditModal(j) {
+async function loadJournalTemplates(selectedId = null) {
+  try {
+    const res = await fetch('/api/journal-templates');
+    const data = await res.json();
+    journalTemplates = Array.isArray(data) ? data : [];
+
+    const select = document.getElementById('journal-template-select');
+    const countEl = document.getElementById('journal-template-count');
+    if (countEl) {
+      countEl.textContent = `${journalTemplates.length} saved`;
+    }
+    if (!select) return;
+
+    select.innerHTML = '';
+
+    const defaultOpt = document.createElement('option');
+    defaultOpt.value = '';
+    defaultOpt.textContent = journalTemplates.length > 0
+      ? '-- Select a journal to auto-fill --'
+      : '-- No saved journals yet (click Add) --';
+    select.appendChild(defaultOpt);
+
+    journalTemplates.forEach(tpl => {
+      const opt = document.createElement('option');
+      opt.value = String(tpl.id);
+      opt.textContent = tpl.name;
+      select.appendChild(opt);
+    });
+
+    const addNewOpt = document.createElement('option');
+    addNewOpt.value = '__add_new__';
+    addNewOpt.textContent = '+ Add New Journal...';
+    select.appendChild(addNewOpt);
+
+    if (selectedId !== null && selectedId !== undefined) {
+      select.value = String(selectedId);
+    }
+  } catch (err) {
+    console.error('Error loading journal templates:', err);
+  }
+}
+
+function applyJournalTemplate(tpl, focusVolume = true) {
+  document.getElementById('journal-name').value = tpl.name || '';
+  document.getElementById('journal-issn').value = tpl.issn || '';
+  document.getElementById('journal-publisher').value = tpl.publisher || '';
+
+  const freqSelect = document.getElementById('journal-frequency');
+  if (tpl.default_frequency && Array.from(freqSelect.options).some(o => o.value === tpl.default_frequency)) {
+    freqSelect.value = tpl.default_frequency;
+  }
+
+  if (tpl.default_rack_no) {
+    document.getElementById('journal-rack').value = tpl.default_rack_no;
+  }
+  if (tpl.default_shelf_no) {
+    document.getElementById('journal-shelf').value = tpl.default_shelf_no;
+  }
+
+  const hint = document.getElementById('journal-autofill-hint');
+  if (hint) hint.classList.remove('hidden');
+
+  if (focusVolume) {
+    const volInput = document.getElementById('journal-volume');
+    if (volInput) volInput.focus();
+  }
+}
+
+function toggleAddJournalTemplatePanel(show, resetSelectIfAddNew = true) {
+  const panel = document.getElementById('add-journal-tpl-panel');
+  const errBox = document.getElementById('add-journal-tpl-error');
+  const select = document.getElementById('journal-template-select');
+  if (!panel) return;
+
+  if (errBox) {
+    errBox.classList.add('hidden');
+    errBox.textContent = '';
+  }
+
+  if (show) {
+    panel.classList.remove('hidden');
+    // Pre-fill from main form if librarian already started typing
+    const existingName = document.getElementById('journal-name').value.trim();
+    const existingIssn = document.getElementById('journal-issn').value.trim();
+    const existingPub = document.getElementById('journal-publisher').value.trim();
+    const existingFreq = document.getElementById('journal-frequency').value;
+    const existingRack = document.getElementById('journal-rack').value.trim();
+    const existingShelf = document.getElementById('journal-shelf').value.trim();
+
+    if (!document.getElementById('new-tpl-name').value && existingName) {
+      document.getElementById('new-tpl-name').value = existingName;
+    }
+    if (!document.getElementById('new-tpl-issn').value && existingIssn) {
+      document.getElementById('new-tpl-issn').value = existingIssn;
+    }
+    if (!document.getElementById('new-tpl-publisher').value && existingPub) {
+      document.getElementById('new-tpl-publisher').value = existingPub;
+    }
+    document.getElementById('new-tpl-frequency').value = existingFreq || 'Monthly';
+    if (!document.getElementById('new-tpl-rack').value && existingRack) {
+      document.getElementById('new-tpl-rack').value = existingRack;
+    }
+    if (!document.getElementById('new-tpl-shelf').value && existingShelf) {
+      document.getElementById('new-tpl-shelf').value = existingShelf;
+    }
+    document.getElementById('new-tpl-name').focus();
+  } else {
+    panel.classList.add('hidden');
+    document.getElementById('new-tpl-name').value = '';
+    document.getElementById('new-tpl-issn').value = '';
+    document.getElementById('new-tpl-publisher').value = '';
+    document.getElementById('new-tpl-frequency').value = 'Monthly';
+    document.getElementById('new-tpl-rack').value = '';
+    document.getElementById('new-tpl-shelf').value = '';
+    if (resetSelectIfAddNew && select && select.value === '__add_new__') {
+      select.value = '';
+    }
+  }
+}
+
+async function openJournalEditModal(j) {
   document.getElementById('journal-id').value = j.id;
   document.getElementById('journal-modal-title').innerText = 'Edit Journal Subscription';
   document.getElementById('journal-name').value = j.name;
@@ -2302,6 +2510,14 @@ function openJournalEditModal(j) {
   document.getElementById('journal-rack').value = j.rack_no;
   document.getElementById('journal-shelf').value = j.shelf_no;
   document.getElementById('journal-status').value = j.status;
+  document.getElementById('journal-autofill-hint').classList.add('hidden');
+  toggleAddJournalTemplatePanel(false);
+  await loadJournalTemplates();
+  const matched = journalTemplates.find(t => t.name.trim().toLowerCase() === (j.name || '').trim().toLowerCase());
+  const select = document.getElementById('journal-template-select');
+  if (select) {
+    select.value = matched ? String(matched.id) : '';
+  }
   document.getElementById('modal-journal').classList.remove('hidden');
 }
 

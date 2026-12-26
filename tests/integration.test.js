@@ -256,6 +256,98 @@ test('Integration Test Suite - Library Management System', async (t) => {
     assert.equal(unauthData.authenticated, false, 'Should report unauthenticated without token');
   });
 
+  await t.test('9. Journals Frequencies & Master Templates Auto-Fill', async () => {
+    // 1. Add a master journal template with Half-yearly frequency
+    const resTpl = await fetch(`${BASE_URL}/journal-templates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Indian Journal of Continuing Nursing Education',
+        issn: '2230-7354',
+        publisher: 'Medknow Publications',
+        default_frequency: 'Half-yearly',
+        default_rack_no: 'Rack J3',
+        default_shelf_no: 'Shelf A'
+      })
+    });
+    assert.equal(resTpl.status, 201, 'Should create master journal template');
+    const tpl = await resTpl.json();
+    assert.equal(tpl.issn, '2230-7354');
+    assert.equal(tpl.default_frequency, 'Half-yearly');
+
+    // 2. Duplicate template (case-insensitive) should return 409
+    const resDup = await fetch(`${BASE_URL}/journal-templates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'indian journal of continuing nursing education',
+        issn: '2230-7354',
+        publisher: 'Medknow Publications',
+        default_frequency: 'Half-yearly'
+      })
+    });
+    assert.equal(resDup.status, 409, 'Duplicate journal template should return 409');
+
+    // 3. Create journal subscriptions with Half-yearly and Yearly frequencies
+    const resHalf = await fetch(`${BASE_URL}/journals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Indian Journal of Continuing Nursing Education',
+        issn: '2230-7354',
+        publisher: 'Medknow Publications',
+        frequency: 'Half-yearly',
+        volume_issue: 'Vol 27, Issue 1',
+        subscription_period: 'Jan 2026 - Jun 2026',
+        rack_no: 'Rack J3',
+        shelf_no: 'Shelf A',
+        status: 'Available'
+      })
+    });
+    assert.equal(resHalf.status, 201, 'Half-yearly journal should be saved');
+
+    const resYearly = await fetch(`${BASE_URL}/journals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Annual Review of Nursing Research',
+        issn: '0739-6686',
+        publisher: 'Springer Publishing',
+        frequency: 'Yearly',
+        volume_issue: 'Vol 44',
+        subscription_period: '2026',
+        rack_no: 'Rack J4',
+        shelf_no: 'Shelf B',
+        status: 'Available'
+      })
+    });
+    assert.equal(resYearly.status, 201, 'Yearly journal should be saved');
+
+    // 4. Verify auto-sync added Yearly journal to templates dropdown list
+    const resList = await fetch(`${BASE_URL}/journal-templates`);
+    assert.equal(resList.status, 200);
+    const list = await resList.json();
+    assert.ok(list.some(t => t.name === 'Indian Journal of Continuing Nursing Education'), 'Should include manually added template');
+    assert.ok(list.some(t => t.name === 'Annual Review of Nursing Research'), 'Should auto-sync newly created journal subscription');
+
+    // 5. Reject invalid frequency
+    const resBadFreq = await fetch(`${BASE_URL}/journals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Bad Freq Journal',
+        issn: '0000-0000',
+        publisher: 'Test Pub',
+        frequency: 'Daily',
+        volume_issue: 'Vol 1',
+        subscription_period: '2026',
+        rack_no: 'R1',
+        shelf_no: 'S1'
+      })
+    });
+    assert.equal(resBadFreq.status, 400, 'Invalid frequency should return 400');
+  });
+
   // Teardown server listener so the test runner can exit cleanly
   appInstance.close();
 });

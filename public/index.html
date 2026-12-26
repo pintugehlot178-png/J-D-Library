@@ -1216,15 +1216,80 @@ JD-LIB-0009,Nursing Research,Suresh K. Sharma,2nd,Jaypee,2018,9789352701111,Medi
   </div>
 
   <!-- Modal: Add/Edit Journal Entry -->
-  <div id="modal-journal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-    <div class="bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+  <div id="modal-journal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+    <div class="bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
       <div class="flex justify-between items-center border-b border-slate-700 pb-3">
         <h3 id="journal-modal-title" class="text-lg font-bold text-white">New Journal Subscription</h3>
-        <button id="btn-close-journal" class="text-slate-400 hover:text-white">&times;</button>
+        <button id="btn-close-journal" type="button" class="text-slate-400 hover:text-white text-xl leading-none">&times;</button>
       </div>
 
       <form id="form-journal" class="space-y-4 text-xs">
         <input type="hidden" id="journal-id">
+
+        <!-- Master Journal Quick-Select Dropdown + Add Button -->
+        <div id="journal-template-picker-box" class="bg-slate-900/60 border border-slate-700 rounded-xl p-3 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <label for="journal-template-select" class="block text-teal-400 font-bold uppercase tracking-wide text-[11px]">Select Saved Journal (Auto-Fill)</label>
+            <span id="journal-template-count" class="text-[10px] text-slate-400 font-semibold">0 saved</span>
+          </div>
+          <div class="flex gap-2 items-center">
+            <select id="journal-template-select" class="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-teal-500">
+              <option value="">-- Select a journal to auto-fill --</option>
+              <option value="__add_new__">+ Add New Journal...</option>
+            </select>
+            <button type="button" id="btn-toggle-add-journal-tpl" class="shrink-0 bg-teal-600 hover:bg-teal-700 text-white px-3.5 py-2.5 rounded-xl font-bold flex items-center gap-1 transition-all" title="Add a new journal to the master dropdown">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"></path></svg>
+              Add
+            </button>
+          </div>
+          <p id="journal-autofill-hint" class="hidden text-[10px] text-emerald-400 font-semibold">
+            Journal details auto-filled! Update Frequency &amp; Volume / Issue Number if needed.
+          </p>
+
+          <!-- Inline Panel: Add New Master Journal -->
+          <div id="add-journal-tpl-panel" class="hidden pt-2.5 mt-1 border-t border-slate-700 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] font-bold text-white uppercase">Add New Journal to List</span>
+              <button type="button" id="btn-cancel-add-journal-tpl" class="text-[11px] text-slate-400 hover:text-white font-semibold">Cancel</button>
+            </div>
+            <div id="add-journal-tpl-error" class="hidden text-[11px] text-rose-400 font-semibold bg-rose-500/10 border border-rose-500/30 rounded-lg px-2.5 py-1.5"></div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div class="col-span-2 space-y-1">
+                <label for="new-tpl-name" class="block text-slate-400 font-bold uppercase text-[10px]">New Journal Name *</label>
+                <input type="text" id="new-tpl-name" placeholder="e.g. Journal of Nursing Research" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-teal-500">
+              </div>
+              <div class="space-y-1">
+                <label for="new-tpl-issn" class="block text-slate-400 font-bold uppercase text-[10px]">ISSN Code *</label>
+                <input type="text" id="new-tpl-issn" placeholder="e.g. 2231-1149" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-teal-500">
+              </div>
+              <div class="space-y-1">
+                <label for="new-tpl-publisher" class="block text-slate-400 font-bold uppercase text-[10px]">Publisher *</label>
+                <input type="text" id="new-tpl-publisher" placeholder="e.g. A&amp;V Publications" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-teal-500">
+              </div>
+              <div class="space-y-1">
+                <label for="new-tpl-frequency" class="block text-slate-400 font-bold uppercase text-[10px]">Default Frequency</label>
+                <select id="new-tpl-frequency" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-teal-500">
+                  <option value="Monthly">Monthly</option>
+                  <option value="Bi-monthly">Bi-monthly</option>
+                  <option value="Quarterly">Quarterly</option>
+                  <option value="Half-yearly">Half-yearly</option>
+                  <option value="Yearly">Yearly</option>
+                </select>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div class="space-y-1">
+                  <label for="new-tpl-rack" class="block text-slate-400 font-bold uppercase text-[10px]">Rack No</label>
+                  <input type="text" id="new-tpl-rack" placeholder="Optional" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-teal-500">
+                </div>
+                <div class="space-y-1">
+                  <label for="new-tpl-shelf" class="block text-slate-400 font-bold uppercase text-[10px]">Shelf No</label>
+                  <input type="text" id="new-tpl-shelf" placeholder="Optional" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-white focus:outline-none focus:border-teal-500">
+                </div>
+              </div>
+            </div>
+            <button type="button" id="btn-save-journal-tpl" class="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg transition-all">Save to List &amp; Auto-Fill</button>
+          </div>
+        </div>
         
         <div class="grid grid-cols-2 gap-4">
           <div class="space-y-1">
@@ -1248,6 +1313,8 @@ JD-LIB-0009,Nursing Research,Suresh K. Sharma,2nd,Jaypee,2018,9789352701111,Medi
               <option value="Monthly">Monthly</option>
               <option value="Bi-monthly">Bi-monthly</option>
               <option value="Quarterly">Quarterly</option>
+              <option value="Half-yearly">Half-yearly</option>
+              <option value="Yearly">Yearly</option>
             </select>
           </div>
         </div>

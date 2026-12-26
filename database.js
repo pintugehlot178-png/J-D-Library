@@ -160,8 +160,38 @@ if (isPostgres) {
         shelf_no VARCHAR(50) NOT NULL,
         status VARCHAR(50) DEFAULT 'Available'
       );
+
+      CREATE TABLE IF NOT EXISTS journal_templates (
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(255) UNIQUE NOT NULL,
+        issn VARCHAR(100) NOT NULL,
+        publisher VARCHAR(255) NOT NULL,
+        default_frequency VARCHAR(50) DEFAULT 'Monthly',
+        default_rack_no VARCHAR(50) DEFAULT '',
+        default_shelf_no VARCHAR(50) DEFAULT ''
+      );
     `;
     await exec(pgSchema);
+
+    // Seed journal_templates from any existing journals not yet in templates
+    try {
+      await exec(`
+        INSERT INTO journal_templates (name, issn, publisher, default_frequency, default_rack_no, default_shelf_no)
+        SELECT DISTINCT ON (LOWER(TRIM(name)))
+          TRIM(name),
+          TRIM(issn),
+          TRIM(publisher),
+          TRIM(frequency),
+          TRIM(rack_no),
+          TRIM(shelf_no)
+        FROM journals
+        WHERE TRIM(name) <> ''
+        ORDER BY LOWER(TRIM(name)), id DESC
+        ON CONFLICT (name) DO NOTHING;
+      `);
+    } catch (err) {
+      console.error('Journal templates seed warning (PG):', err.message);
+    }
   };
 
   db = pool;
@@ -277,16 +307,77 @@ if (isPostgres) {
         name TEXT NOT NULL,
         issn TEXT NOT NULL,
         publisher TEXT NOT NULL,
-        frequency TEXT CHECK(frequency IN ('Monthly', 'Bi-monthly', 'Quarterly')) NOT NULL,
+        frequency TEXT CHECK(frequency IN ('Monthly', 'Bi-monthly', 'Quarterly', 'Half-yearly', 'Yearly')) NOT NULL,
         volume_issue TEXT NOT NULL,
         subscription_period TEXT NOT NULL,
         rack_no TEXT NOT NULL,
         shelf_no TEXT NOT NULL,
         status TEXT CHECK(status IN ('Available', 'Not Available')) DEFAULT 'Available'
       );
+
+      CREATE TABLE IF NOT EXISTS journal_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE NOT NULL,
+        issn TEXT NOT NULL,
+        publisher TEXT NOT NULL,
+        default_frequency TEXT DEFAULT 'Monthly',
+        default_rack_no TEXT DEFAULT '',
+        default_shelf_no TEXT DEFAULT ''
+      );
     `;
 
     await exec(schema);
+
+    // Migrate existing journals table if CHECK constraint lacks Half-yearly / Yearly
+    try {
+      const tableInfo = await get("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'journals'");
+      if (tableInfo && tableInfo.sql && tableInfo.sql.includes('CHECK') && (!tableInfo.sql.includes('Half-yearly') || !tableInfo.sql.includes('Yearly'))) {
+        await exec(`
+          BEGIN TRANSACTION;
+          CREATE TABLE journals_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            issn TEXT NOT NULL,
+            publisher TEXT NOT NULL,
+            frequency TEXT CHECK(frequency IN ('Monthly', 'Bi-monthly', 'Quarterly', 'Half-yearly', 'Yearly')) NOT NULL,
+            volume_issue TEXT NOT NULL,
+            subscription_period TEXT NOT NULL,
+            rack_no TEXT NOT NULL,
+            shelf_no TEXT NOT NULL,
+            status TEXT CHECK(status IN ('Available', 'Not Available')) DEFAULT 'Available'
+          );
+          INSERT INTO journals_new (id, name, issn, publisher, frequency, volume_issue, subscription_period, rack_no, shelf_no, status)
+          SELECT id, name, issn, publisher, frequency, volume_issue, subscription_period, rack_no, shelf_no, status FROM journals;
+          DROP TABLE journals;
+          ALTER TABLE journals_new RENAME TO journals;
+          COMMIT;
+        `);
+        console.log('Migrated journals table to support Half-yearly and Yearly frequencies.');
+      }
+    } catch (err) {
+      try { await exec('ROLLBACK;'); } catch (e) {}
+      console.error('Migration error for journals frequency CHECK constraint:', err.message);
+    }
+
+    // Seed journal_templates from any existing journals not yet in templates
+    try {
+      const existingJournals = await all('SELECT * FROM journals ORDER BY id DESC');
+      const seen = new Set();
+      for (const j of existingJournals) {
+        const key = (j.name || '').trim().toLowerCase();
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        const tpl = await get('SELECT id FROM journal_templates WHERE LOWER(TRIM(name)) = ?', [key]);
+        if (!tpl) {
+          await run(
+            'INSERT INTO journal_templates (name, issn, publisher, default_frequency, default_rack_no, default_shelf_no) VALUES (?, ?, ?, ?, ?, ?)',
+            [j.name.trim(), (j.issn || '').trim(), (j.publisher || '').trim(), (j.frequency || 'Monthly').trim(), (j.rack_no || '').trim(), (j.shelf_no || '').trim()]
+          );
+        }
+      }
+    } catch (err) {
+      console.error('Journal templates seed warning (SQLite):', err.message);
+    }
 
     const columnsToMigrate = [
       { name: 'pages', type: 'INTEGER DEFAULT 0' },

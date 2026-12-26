@@ -257,6 +257,23 @@ body.light-mode #modal-ay > div {
   border-color: #cbd5e1 !important;
 }
 
+body.light-mode #journal-template-picker-box {
+  background-color: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+}
+
+body.light-mode #add-journal-tpl-panel {
+  border-top-color: #cbd5e1 !important;
+}
+
+body.light-mode #add-journal-tpl-panel > div > span {
+  color: #0f172a !important;
+}
+
+body.light-mode #journal-autofill-hint {
+  color: #059669 !important;
+}
+
 body.light-mode .bg-slate-750 {
   background-color: #e2e8f0 !important;
   color: #0f172a !important;

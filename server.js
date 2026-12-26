@@ -1115,6 +1115,73 @@ app.post('/api/transactions/:id/fine', async (req, res) => {
 // ==========================================
 // 5. JOURNALS & PERIODICALS API
 // ==========================================
+const VALID_JOURNAL_FREQUENCIES = ['Monthly', 'Bi-monthly', 'Quarterly', 'Half-yearly', 'Yearly'];
+
+async function ensureJournalTemplateExists({ name, issn, publisher, frequency, rack_no, shelf_no }) {
+  const cleanName = (name || '').trim();
+  if (!cleanName) return;
+  try {
+    const existing = await get('SELECT id FROM journal_templates WHERE LOWER(TRIM(name)) = LOWER(?)', [cleanName]);
+    if (!existing) {
+      await run(
+        'INSERT INTO journal_templates (name, issn, publisher, default_frequency, default_rack_no, default_shelf_no) VALUES (?, ?, ?, ?, ?, ?)',
+        [cleanName, (issn || '').trim(), (publisher || '').trim(), (frequency || 'Monthly').trim(), (rack_no || '').trim(), (shelf_no || '').trim()]
+      );
+    }
+  } catch (err) {
+    console.error('Could not sync journal template:', err.message);
+  }
+}
+
+app.get('/api/journal-templates', async (req, res) => {
+  try {
+    const rows = await all('SELECT * FROM journal_templates ORDER BY LOWER(name) ASC');
+    res.json(rows);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/journal-templates', async (req, res) => {
+  const { name, issn, publisher, default_frequency, default_rack_no, default_shelf_no } = req.body || {};
+  const cleanName = (name || '').trim();
+  const cleanIssn = (issn || '').trim();
+  const cleanPublisher = (publisher || '').trim();
+  const cleanFreq = (default_frequency || 'Monthly').trim();
+  const cleanRack = (default_rack_no || '').trim();
+  const cleanShelf = (default_shelf_no || '').trim();
+
+  if (!cleanName || !cleanIssn || !cleanPublisher) {
+    return res.status(400).json({ error: 'Journal Name, ISSN Code, and Publisher are required.' });
+  }
+  if (!VALID_JOURNAL_FREQUENCIES.includes(cleanFreq)) {
+    return res.status(400).json({ error: 'Invalid frequency selected.' });
+  }
+
+  try {
+    const existing = await get('SELECT * FROM journal_templates WHERE LOWER(TRIM(name)) = LOWER(?)', [cleanName]);
+    if (existing) {
+      return res.status(409).json({ error: `Journal "${existing.name}" already exists in the dropdown list.`, template: existing });
+    }
+
+    const result = await run(
+      'INSERT INTO journal_templates (name, issn, publisher, default_frequency, default_rack_no, default_shelf_no) VALUES (?, ?, ?, ?, ?, ?)',
+      [cleanName, cleanIssn, cleanPublisher, cleanFreq, cleanRack, cleanShelf]
+    );
+    res.status(201).json({
+      id: result.lastID,
+      name: cleanName,
+      issn: cleanIssn,
+      publisher: cleanPublisher,
+      default_frequency: cleanFreq,
+      default_rack_no: cleanRack,
+      default_shelf_no: cleanShelf
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.get('/api/journals', async (req, res) => {
   try {
     const rows = await all('SELECT * FROM journals ORDER BY name ASC');
@@ -1129,12 +1196,34 @@ app.post('/api/journals', async (req, res) => {
   if (!name || !issn || !publisher || !frequency || !volume_issue || !subscription_period || !rack_no || !shelf_no) {
     return res.status(400).json({ error: 'All fields are required' });
   }
+  if (!VALID_JOURNAL_FREQUENCIES.includes(frequency)) {
+    return res.status(400).json({ error: 'Invalid frequency selected.' });
+  }
   try {
+    const cleanName = name.trim();
+    const cleanIssn = issn.trim();
+    const cleanPublisher = publisher.trim();
+    const cleanVolume = volume_issue.trim();
+    const cleanPeriod = subscription_period.trim();
+    const cleanRack = rack_no.trim();
+    const cleanShelf = shelf_no.trim();
+    const cleanStatus = status || 'Available';
+
     const result = await run(
       'INSERT INTO journals (name, issn, publisher, frequency, volume_issue, subscription_period, rack_no, shelf_no, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [name, issn, publisher, frequency, volume_issue, subscription_period, rack_no, shelf_no, status || 'Available']
+      [cleanName, cleanIssn, cleanPublisher, frequency, cleanVolume, cleanPeriod, cleanRack, cleanShelf, cleanStatus]
     );
-    res.status(201).json({ id: result.lastID, name });
+
+    await ensureJournalTemplateExists({
+      name: cleanName,
+      issn: cleanIssn,
+      publisher: cleanPublisher,
+      frequency,
+      rack_no: cleanRack,
+      shelf_no: cleanShelf
+    });
+
+    res.status(201).json({ id: result.lastID, name: cleanName });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1143,14 +1232,36 @@ app.post('/api/journals', async (req, res) => {
 app.put('/api/journals/:id', async (req, res) => {
   const { id } = req.params;
   const { name, issn, publisher, frequency, volume_issue, subscription_period, rack_no, shelf_no, status } = req.body;
+  if (!name || !issn || !publisher || !frequency || !volume_issue || !subscription_period || !rack_no || !shelf_no) {
+    return res.status(400).json({ error: 'All fields are required' });
+  }
+  if (!VALID_JOURNAL_FREQUENCIES.includes(frequency)) {
+    return res.status(400).json({ error: 'Invalid frequency selected.' });
+  }
   try {
+    const cleanName = name.trim();
+    const cleanIssn = issn.trim();
+    const cleanPublisher = publisher.trim();
+    const cleanRack = rack_no.trim();
+    const cleanShelf = shelf_no.trim();
+
     const result = await run(
       `UPDATE journals 
        SET name = ?, issn = ?, publisher = ?, frequency = ?, volume_issue = ?, subscription_period = ?, rack_no = ?, shelf_no = ?, status = ? 
        WHERE id = ?`,
-      [name, issn, publisher, frequency, volume_issue, subscription_period, rack_no, shelf_no, status, id]
+      [cleanName, cleanIssn, cleanPublisher, frequency, volume_issue.trim(), subscription_period.trim(), cleanRack, cleanShelf, status || 'Available', id]
     );
     if (result.changes === 0) return res.status(404).json({ error: 'Journal not found' });
+
+    await ensureJournalTemplateExists({
+      name: cleanName,
+      issn: cleanIssn,
+      publisher: cleanPublisher,
+      frequency,
+      rack_no: cleanRack,
+      shelf_no: cleanShelf
+    });
+
     res.json({ message: 'Journal updated successfully.' });
   } catch (err) {
     res.status(500).json({ error: err.message });
