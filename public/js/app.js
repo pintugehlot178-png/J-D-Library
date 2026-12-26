@@ -318,17 +318,35 @@ function switchTab(tabId) {
   }
 }
 
-// Update Issue date labels (today and +14 days)
+// Carry Saturday/Sunday due dates forward to Monday
+function adjustDueDateForWeekend(dateObj) {
+  const adjusted = new Date(dateObj.getTime());
+  adjusted.setHours(0, 0, 0, 0);
+  const day = adjusted.getDay();
+  if (day === 6) {
+    adjusted.setDate(adjusted.getDate() + 2); // Saturday -> Monday
+  } else if (day === 0) {
+    adjusted.setDate(adjusted.getDate() + 1); // Sunday -> Monday
+  }
+  return adjusted;
+}
+
+// Update Issue date labels (today and +15 days, Sat/Sun carried forward to Monday)
 function updateIssueDates() {
   const today = new Date();
-  const due = new Date();
-  due.setDate(today.getDate() + 15);
+  const rawDue = new Date(today.getTime());
+  rawDue.setHours(0, 0, 0, 0);
+  rawDue.setDate(rawDue.getDate() + 15);
+  const due = adjustDueDateForWeekend(rawDue);
+  const shiftedForWeekend = due.getTime() !== rawDue.getTime();
 
   const pad = (n) => String(n).padStart(2, '0');
   const format = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
   document.getElementById('issue-date-label').innerText = format(today);
-  document.getElementById('due-date-label').innerText = format(due);
+  document.getElementById('due-date-label').innerText = shiftedForWeekend
+    ? `${format(due)} (Mon – weekend shifted)`
+    : format(due);
 }
 
 // Helper: Toast Notifications
@@ -1751,13 +1769,13 @@ async function loadActiveLoanForReturn(accessionNo) {
 }
 
 function getDaysOverdueFromLoan(loan) {
-  const due = new Date(loan.due_date + 'T00:00:00');
+  const rawDue = new Date(loan.due_date + 'T00:00:00');
+  const due = adjustDueDateForWeekend(rawDue);
   const today = new Date();
-  due.setHours(0,0,0,0);
   today.setHours(0,0,0,0);
   const diff = today.getTime() - due.getTime();
   if (diff <= 0) return 0;
-  return Math.ceil(diff / (1000 * 60 * 60 * 24));
+  return Math.round(diff / (1000 * 60 * 60 * 24));
 }
 
 // Fine dialog handler

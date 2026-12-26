@@ -20,6 +20,7 @@ test('Integration Test Suite - Library Management System', async (t) => {
   await run('DELETE FROM students;');
   await run('DELETE FROM books;');
   await run('DELETE FROM journals;');
+  await run('DELETE FROM journal_templates;');
   await run('DELETE FROM academic_years;');
   await run('PRAGMA foreign_keys = ON;');
 
@@ -183,8 +184,17 @@ test('Integration Test Suite - Library Management System', async (t) => {
     const format = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
     
     const overdueDate = new Date();
+    overdueDate.setHours(0, 0, 0, 0);
     overdueDate.setDate(overdueDate.getDate() - 5);
     const overdueDateStr = format(overdueDate);
+    // Account for Sat/Sun carry-forward to Monday when calculating expected overdue days
+    const adjustedDue = new Date(overdueDate.getTime());
+    if (adjustedDue.getDay() === 6) adjustedDue.setDate(adjustedDue.getDate() + 2);
+    else if (adjustedDue.getDay() === 0) adjustedDue.setDate(adjustedDue.getDate() + 1);
+    const todayMidnight = new Date();
+    todayMidnight.setHours(0, 0, 0, 0);
+    const expectedOverdueDays = Math.max(0, Math.round((todayMidnight.getTime() - adjustedDue.getTime()) / (1000 * 60 * 60 * 24)));
+    const expectedFine = expectedOverdueDays * 10;
 
     await new Promise((resolve, reject) => {
       db.run(
@@ -198,7 +208,7 @@ test('Integration Test Suite - Library Management System', async (t) => {
     });
     db.close();
 
-    // Now return TEST-BK-004 and verify ₹50 fine (5 days * ₹10)
+    // Now return TEST-BK-004 and verify expected fine (₹10/day after weekend carry-forward)
     const resRetOverdue = await fetch(`${BASE_URL}/transactions/return`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -206,8 +216,8 @@ test('Integration Test Suite - Library Management System', async (t) => {
     });
     assert.equal(resRetOverdue.status, 200);
     const overdueData = await resRetOverdue.json();
-    assert.equal(overdueData.overdue_days, 5, 'Should be 5 days overdue');
-    assert.equal(overdueData.fine_amount, 50, 'Fine should be ₹50');
+    assert.equal(overdueData.overdue_days, expectedOverdueDays, `Should be ${expectedOverdueDays} days overdue`);
+    assert.equal(overdueData.fine_amount, expectedFine, `Fine should be ₹${expectedFine}`);
     assert.equal(overdueData.fine_status, 'Paid', 'Fine status should be Paid');
   });
 
@@ -346,6 +356,99 @@ test('Integration Test Suite - Library Management System', async (t) => {
       })
     });
     assert.equal(resBadFreq.status, 400, 'Invalid frequency should return 400');
+  });
+
+  await t.test('10. Weekend Carry-Forward for Due Dates & Fines (Sat/Sun -> Monday)', async () => {
+    const sqlite3 = require('sqlite3').verbose();
+    const dbFile = process.env.NODE_ENV === 'test' ? 'library_test.db' : 'library.db';
+    const dbPath = path.join(__dirname, '../' + dbFile);
+
+    const setDueDate = (acc, dateStr) => new Promise((resolve, reject) => {
+      const db = new sqlite3.Database(dbPath);
+      db.run(
+        'UPDATE transactions SET due_date = ? WHERE book_id = (SELECT id FROM books WHERE accession_no = ?) AND return_date IS NULL',
+        [dateStr, acc],
+        (err) => {
+          db.close();
+          if (err) reject(err);
+          else resolve();
+        }
+      );
+    });
+
+    // Issue TEST-BK-002 and verify stored due_date never falls on Sat or Sun
+    const resIssue = await fetch(`${BASE_URL}/transactions/issue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ student_id: studentId, accession_no: 'TEST-BK-002' })
+    });
+    assert.equal(resIssue.status, 200);
+    const issueData = await resIssue.json();
+    const issuedDay = new Date(issueData.due_date + 'T00:00:00').getDay();
+    assert.ok(issuedDay !== 0 && issuedDay !== 6, `Issued due date (${issueData.due_date}) should not fall on Sat/Sun`);
+
+    // Case A: Existing Saturday due date (2026-12-26) returned on Monday (2026-12-28) -> 0 fine
+    await setDueDate('TEST-BK-002', '2026-12-26');
+    const resSatToMon = await fetch(`${BASE_URL}/transactions/return`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accession_no: 'TEST-BK-002', return_date: '2026-12-28' })
+    });
+    const satData = await resSatToMon.json();
+    assert.equal(satData.overdue_days, 0, 'Saturday due date returned on Monday should have 0 overdue days');
+    assert.equal(satData.fine_amount, 0, 'Saturday due date returned on Monday should have ₹0 fine');
+
+    // Case B: Existing Sunday due date (2026-12-27) returned on Monday (2026-12-28) -> 0 fine
+    await fetch(`${BASE_URL}/transactions/issue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ student_id: studentId, accession_no: 'TEST-BK-002' })
+    });
+    await setDueDate('TEST-BK-002', '2026-12-27');
+    const resSunToMon = await fetch(`${BASE_URL}/transactions/return`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accession_no: 'TEST-BK-002', return_date: '2026-12-28' })
+    });
+    const sunData = await resSunToMon.json();
+    assert.equal(sunData.overdue_days, 0, 'Sunday due date returned on Monday should have 0 overdue days');
+    assert.equal(sunData.fine_amount, 0, 'Sunday due date returned on Monday should have ₹0 fine');
+
+    // Case C: Existing Saturday due date (2026-12-26) returned on Tuesday (2026-12-29) -> 1 day (₹10)
+    await fetch(`${BASE_URL}/transactions/issue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ student_id: studentId, accession_no: 'TEST-BK-002' })
+    });
+    await setDueDate('TEST-BK-002', '2026-12-26');
+    const resSatToTue = await fetch(`${BASE_URL}/transactions/return`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accession_no: 'TEST-BK-002', return_date: '2026-12-29' })
+    });
+    const tueData = await resSatToTue.json();
+    assert.equal(tueData.overdue_days, 1, 'Saturday due date returned on Tuesday should be 1 day overdue');
+    assert.equal(tueData.fine_amount, 10, 'Saturday due date returned on Tuesday should incur ₹10 fine');
+
+    // Case D: Renew due date should also never fall on Sat or Sun
+    const resIssueRenew = await fetch(`${BASE_URL}/transactions/issue`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ student_id: studentId, accession_no: 'TEST-BK-002' })
+    });
+    assert.equal(resIssueRenew.status, 200);
+    const resProf = await fetch(`${BASE_URL}/students/${studentId}`);
+    const prof = await resProf.json();
+    const loan2 = prof.activeLoans.find(l => l.accession_no === 'TEST-BK-002');
+    const resRenew = await fetch(`${BASE_URL}/transactions/renew`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transaction_id: loan2.id })
+    });
+    assert.equal(resRenew.status, 200);
+    const renewData = await resRenew.json();
+    const renewedDay = new Date(renewData.new_due_date + 'T00:00:00').getDay();
+    assert.ok(renewedDay !== 0 && renewedDay !== 6, `Renewed due date (${renewData.new_due_date}) should not fall on Sat/Sun`);
   });
 
   // Teardown server listener so the test runner can exit cleanly

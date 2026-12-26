@@ -130,19 +130,37 @@ app.post('/api/auth/logout', (req, res) => {
 
 // Date utilities
 const pad = (n) => String(n).padStart(2, '0');
-const getTodayString = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const formatDateString = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const getTodayString = () => formatDateString(new Date());
+
+// If a due date falls on Saturday (6) or Sunday (0), carry it forward to Monday
+const adjustDueDateForWeekend = (dateObj) => {
+  const adjusted = new Date(dateObj.getTime());
+  adjusted.setHours(0, 0, 0, 0);
+  const day = adjusted.getDay();
+  if (day === 6) {
+    adjusted.setDate(adjusted.getDate() + 2); // Saturday -> Monday
+  } else if (day === 0) {
+    adjusted.setDate(adjusted.getDate() + 1); // Sunday -> Monday
+  }
+  return adjusted;
+};
+
+const calculateDueDate = (baseDate = new Date(), loanDays = 15) => {
+  const due = new Date(baseDate.getTime());
+  due.setHours(0, 0, 0, 0);
+  due.setDate(due.getDate() + loanDays);
+  return adjustDueDateForWeekend(due);
 };
 
 const getDaysOverdue = (dueDateStr, returnDateStr) => {
-  const due = new Date(dueDateStr + 'T00:00:00');
+  const rawDue = new Date(dueDateStr + 'T00:00:00');
+  const due = adjustDueDateForWeekend(rawDue);
   const ret = returnDateStr ? new Date(returnDateStr + 'T00:00:00') : new Date();
-  due.setHours(0, 0, 0, 0);
   ret.setHours(0, 0, 0, 0);
   const diffTime = ret.getTime() - due.getTime();
   if (diffTime <= 0) return 0;
-  return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  return Math.round(diffTime / (1000 * 60 * 60 * 24));
 };
 
 // ==========================================
@@ -945,14 +963,12 @@ app.post('/api/transactions/issue', async (req, res) => {
       return res.status(400).json({ error: `Book is currently "${book.status}" and cannot be issued.` });
     }
 
-    // 3. Issue Book: Set issue date and due date (today + 15 days)
+    // 3. Issue Book: Set issue date and due date (today + 15 days, Sat/Sun carried forward to Monday)
     const today = new Date();
-    const due = new Date();
-    due.setDate(today.getDate() + 15);
+    const due = calculateDueDate(today, 15);
 
-    const format = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    const issueDateStr = format(today);
-    const dueDateStr = format(due);
+    const issueDateStr = formatDateString(today);
+    const dueDateStr = formatDateString(due);
 
     await run('BEGIN TRANSACTION');
     // Insert Transaction
@@ -1000,13 +1016,10 @@ app.post('/api/transactions/renew', async (req, res) => {
       fineNotes = (fineNotes ? fineNotes + '; ' : '') + `Late renewal penalty: ₹${dailyFine} for ${overdueDays} days overdue`;
     }
 
-    // Extend due date by 15 days from renewal date (or from previous due date, let's say from today)
+    // Extend due date by 15 days from renewal date (Sat/Sun carried forward to Monday)
     const today = new Date();
-    const nextDue = new Date();
-    nextDue.setDate(today.getDate() + 15);
-
-    const pad = (n) => String(n).padStart(2, '0');
-    const newDueDateStr = `${nextDue.getFullYear()}-${pad(nextDue.getMonth() + 1)}-${pad(nextDue.getDate())}`;
+    const nextDue = calculateDueDate(today, 15);
+    const newDueDateStr = formatDateString(nextDue);
 
     await run(
       `UPDATE transactions 
